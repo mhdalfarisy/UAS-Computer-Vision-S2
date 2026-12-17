@@ -1,10 +1,9 @@
 import { computed, createApp, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, shallowRef, watch } from '../vendor/vue.js'
-import { ClassBars, GroupedBars, MODEL_COLORS, ThresholdLines, classGroups } from './charts.js'
+import { ApBars, ClassBars } from './charts.js'
 import { Block, ConfSlider, DataTable, Explanation, Icon, InteractivePlot, ObjectTable, PhotoInput, ResultImage, StepAnimation, WorkerTable,
   closeCamera, drawBoxes, openCamera } from './components.js'
 import { pickEngine } from './engines.js'
-import { AP, COMPLIANT, METRICS, MODELS, VIOLATING } from './metrics.js'
-import { compare } from './report.js'
+import { AP, COMPLIANT, METRICS, VIOLATING, YOLO } from './metrics.js'
 import { STATUS_CLASS, analyse } from './rules.js'
 
 const MAX_SIDE = 1920
@@ -19,7 +18,6 @@ const SAMPLES = [
 
 const engine = shallowRef(null)
 const download = reactive({ active: false, progress: 0 })
-// Foto dipakai bersama oleh tab Deteksi dan Bandingkan Model, jadi tidak perlu diunggah dua kali.
 const photo = shallowRef(null)          // { canvas, url, name }
 
 async function setPhoto(blob, name) {
@@ -40,7 +38,7 @@ async function setPhoto(blob, name) {
 }
 watch(photo, (_, old) => { if (old) URL.revokeObjectURL(old.url) })
 
-async function runModel(canvas, model) {
+async function runModel(canvas) {
   if (engine.value.kind === 'browser') {
     download.active = true
     try {
@@ -49,7 +47,7 @@ async function runModel(canvas, model) {
       download.active = false
     }
   }
-  return { model, ...(await engine.value.detect(canvas, model)) }
+  return { model: 'YOLO11s', ...(await engine.value.detect(canvas)) }
 }
 
 // Jalankan ulang saat masukan berubah. Tab yang sedang tidak dibuka menunggu sampai dibuka lagi.
@@ -62,7 +60,7 @@ function runWhenOpen(sources, run) {
   onDeactivated(() => { open = false })
 }
 
-// Kolom kiri yang sama untuk tab Deteksi dan Bandingkan Model.
+// Kolom kiri tab Deteksi: foto, ambang confidence, dan contoh.
 const InputColumn = {
   components: { PhotoInput, ConfSlider, Icon },
   props: { conf: Number, action: String, busy: Boolean },
@@ -80,7 +78,6 @@ const InputColumn = {
     <div class="col-in">
       <photo-input :photo="photo" @pick="pick" @clear="clear" @error="$emit('error', $event)"/>
       <div class="block fields">
-        <slot/>
         <conf-slider :model-value="conf" @update:model-value="$emit('update:conf', $event)"/>
       </div>
       <button type="button" class="btn btn--main btn--big" :disabled="!photo || busy" @click="$emit('run')">{{ action }}</button>
@@ -110,7 +107,6 @@ const DownloadNote = {
 const DetectView = {
   components: { InputColumn, ErrorNote, DownloadNote, Block, ResultImage, StepAnimation, InteractivePlot, ClassBars, Explanation, WorkerTable, ObjectTable },
   setup() {
-    const model = ref(engine.value.models[0])
     const conf = ref(0.25)
     const raw = shallowRef(null)
     const shown = shallowRef(null)      // foto yang hasilnya sedang tampil
@@ -126,7 +122,7 @@ const DetectView = {
       busy.value = !!photo.value
       if (!photo.value) return
       try {
-        const result = await runModel(photo.value.canvas, model.value)
+        const result = await runModel(photo.value.canvas)
         if (mine === turn) raw.value = result
       } catch (err) {
         if (mine === turn) error.value = err.message
@@ -134,20 +130,16 @@ const DetectView = {
         if (mine === turn) busy.value = false
       }
     }
-    runWhenOpen([photo, model], run)
-    return { STATUS_CLASS, engine, shown, model, conf, raw, busy, error, analysis, run }
+    runWhenOpen(photo, run)
+    return { STATUS_CLASS, shown, conf, raw, busy, error, analysis, run }
   },
   template: `
     <div class="split">
-      <input-column v-model:conf="conf" action="Deteksi" :busy="busy" @run="run" @error="error = $event">
-        <fieldset class="radios"><legend>Model</legend>
-          <label v-for="m in engine.models" :key="m"><input type="radio" name="model" v-model="model" :value="m">{{ m }}</label>
-        </fieldset>
-      </input-column>
+      <input-column v-model:conf="conf" action="Deteksi" :busy="busy" @run="run" @error="error = $event"/>
       <div class="col-out">
         <error-note :text="error"/><download-note/>
         <p v-if="analysis" class="headline" aria-live="polite"><strong :class="STATUS_CLASS[analysis.status]">{{ analysis.status }}</strong>
-          {{ analysis.dets.length }} objek, {{ analysis.workers.length }} pekerja, {{ analysis.violations }} pelanggaran ({{ model }}, {{ Math.round(raw.ms) }} ms)</p>
+          {{ analysis.dets.length }} objek, {{ analysis.workers.length }} pekerja, {{ analysis.violations }} pelanggaran (YOLO11s, {{ Math.round(raw.ms) }} ms)</p>
         <result-image label="Hasil deteksi" :photo="shown" :analysis="analysis" :busy="busy"/>
         <step-animation label="Animasi deteksi" :photo="shown" :analysis="analysis" :busy="busy"/>
         <interactive-plot label="Grafik interaktif (tunjuk / perbesar / slider threshold)" :photo="shown" :analysis="analysis" :busy="busy"/>
@@ -160,100 +152,6 @@ const DetectView = {
     <div v-if="analysis" class="stack">
       <worker-table :analysis="analysis"/>
       <object-table label="Daftar objek" :analysis="analysis"/>
-    </div>`,
-}
-
-const METRIC_ROWS = [
-  ['status', 'Status'], ['objek', 'Jumlah objek'], ['yakin', 'Objek yakin (conf ≥ 0.50)', 'max'], ['pekerja', 'Pekerja'],
-  ['pelanggaran', 'Pelanggaran'], ['kepercayaan', 'Confidence rata-rata', 'max', 3], ['latensi', 'Latensi (ms)', 'min'], ['fps', 'FPS', 'max', 1],
-  ['cakupan', 'Skor cakupan', 'max', 3], ['kecepatan', 'Skor kecepatan', 'max', 3], ['skor', 'Skor total', 'max', 3],
-]
-const CRITERIA = [['kepercayaan', 'Confidence'], ['cakupan', 'Cakupan'], ['kecepatan', 'Kecepatan'], ['skor', 'Skor total']]
-const BENCHMARK = {
-  columns: [{ key: 'name', label: 'Model' }, { key: 'ms', label: 'Latensi (ms)' }, { key: 'fps', label: 'Kecepatan (FPS)' }],
-  rows: MODELS.map((m) => ({ name: m.name, ms: m.ms, fps: m.fps })),
-}
-
-const CompareView = {
-  components: { InputColumn, ErrorNote, Block, ResultImage, StepAnimation, InteractivePlot, Explanation, ObjectTable, DataTable, ThresholdLines, GroupedBars },
-  setup() {
-    const conf = ref(0.25)
-    const raws = reactive({})
-    const shown = shallowRef(null)
-    const busy = ref(false)
-    const error = ref('')
-    let turn = 0
-    async function run() {
-      const mine = ++turn
-      error.value = ''
-      for (const m of engine.value.models) delete raws[m]
-      shown.value = photo.value
-      busy.value = !!photo.value
-      if (!photo.value) return
-      try {
-        for (const m of engine.value.models) {
-          const result = await runModel(photo.value.canvas, m)
-          if (mine !== turn) return
-          raws[m] = result
-        }
-      } catch (err) {
-        if (mine === turn) error.value = err.message
-      }
-      if (mine === turn) busy.value = false
-    }
-    runWhenOpen(photo, run)
-
-    const results = computed(() => Object.fromEntries(Object.entries(raws).map(([m, raw]) => [m, analyse(raw, conf.value)])))
-    const list = computed(() => engine.value.models.map((m) => results.value[m]).filter(Boolean))
-    const cmp = computed(() => (list.value.length === engine.value.models.length ? compare(list.value) : null))
-    const metricTable = computed(() => cmp.value && {
-      columns: [{ key: 'metrik', label: 'Metrik' }, ...cmp.value.rows.map((m) => ({ key: m.model, label: m.model }))],
-      rows: METRIC_ROWS.map(([key, label, better, digits]) => {
-        const values = cmp.value.rows.map((m) => m[key])
-        const top = better && new Set(values).size > 1 ? Math[better](...values) : null
-        return { metrik: label, ...Object.fromEntries(cmp.value.rows.map((m) => [m.model, (digits ? m[key].toFixed(digits) : m[key]) + (m[key] === top ? ' ★' : '')])) }
-      }),
-    })
-    const counts = computed(() => classGroups(list.value))
-    const scores = computed(() => cmp.value && {
-      groups: CRITERIA.map(([, label]) => label),
-      series: cmp.value.rows.map((m) => ({ name: m.model, values: CRITERIA.map(([key]) => m[key]) })),
-    })
-    return { engine, shown, conf, busy, error, results, list, cmp, metricTable, counts, scores, BENCHMARK, MODEL_COLORS, run }
-  },
-  template: `
-    <p class="intro">Gambar yang sama dijalankan ke semua model dengan threshold yang sama, lalu dibandingkan hasil, kecepatan, dan skornya. Di CPU bisa belasan detik karena Faster R-CNN paling berat.</p>
-    <div class="split split--top">
-      <input-column v-model:conf="conf" action="Bandingkan" :busy="busy" @run="run" @error="error = $event"/>
-      <div class="col-out">
-        <error-note :text="error"/>
-        <div v-if="cmp" class="prose" aria-live="polite">
-          <h2>Model terbaik untuk gambar ini: {{ cmp.best.model }}</h2>
-          <p>skor {{ cmp.best.skor.toFixed(2) }}, kesepakatan antar model {{ cmp.pairs.map(p => p.a + ' vs ' + p.b + ' ' + p.pct + '%').join(', ') }}</p>
-          <h3>Kesimpulan</h3>
-          <ul><li v-for="x in cmp.kesimpulan" :key="x">{{ x }}</li></ul>
-        </div>
-        <p v-else class="placeholder">{{ busy ? 'Model selesai ' + list.length + ' dari ' + engine.models.length + '. Kesimpulan muncul setelah semuanya selesai.' : 'Pilih foto untuk melihat model terbaik dan kesimpulannya di sini.' }}</p>
-      </div>
-    </div>
-    <div class="trio">
-      <div v-for="m in engine.models" :key="m" class="trio__col">
-        <h3><i :style="{ background: MODEL_COLORS[m] }"></i>{{ m }}</h3>
-        <result-image :label="m + ' – hasil deteksi'" :photo="shown" :analysis="results[m]" :busy="busy && !results[m]"/>
-        <step-animation :label="m + ' – tahapan deteksi'" :photo="shown" :analysis="results[m]" :busy="busy && !results[m]"/>
-        <interactive-plot :label="m + ' – naik-turun confidence'" :photo="shown" :analysis="results[m]" :busy="busy && !results[m]"/>
-        <explanation v-if="results[m]" :analysis="results[m]"/>
-        <object-table v-if="results[m]" :label="m + ' – daftar objek'" :analysis="results[m]" short/>
-      </div>
-    </div>
-    <div class="stack">
-      <data-table v-if="metricTable" label="Metrik (★ = terbaik per baris)" v-bind="metricTable"/>
-      <block label="Pengaruh threshold confidence" icon="chart" :empty="!cmp" :busy="busy"><threshold-lines :list="list" :conf="conf"/></block>
-      <div class="pair">
-        <block label="Jumlah objek per kelas" icon="chart" :empty="!cmp" :busy="busy"><grouped-bars v-bind="counts" y-title="Jumlah"/></block>
-        <block label="Skor per kriteria" icon="chart" :empty="!cmp" :busy="busy"><grouped-bars v-bind="scores" y-title="Skor (0–1)" :max="1" :digits="2"/></block>
-      </div>
-      <data-table label="Benchmark dari notebook utama (GPU Tesla T4)" v-bind="BENCHMARK"/>
     </div>`,
 }
 
@@ -294,7 +192,7 @@ const CameraView = {
       while (stream === mine) {
         frame.getContext('2d').drawImage(video.value, 0, 0)
         try {
-          const result = await runModel(frame, 'YOLO11s')     // paling cepat, cocok untuk video
+          const result = await runModel(frame)
           if (stream !== mine) return
           raw.value = result
           state.value = 'jalan'
@@ -318,7 +216,7 @@ const CameraView = {
   template: `
     <div class="split">
       <div class="col-in">
-        <div class="block fields"><p>YOLO11s dipakai di sini karena paling cepat. {{ engine.kind === 'browser' ? 'Gambar diproses di perangkat ini dan tidak dikirim ke mana pun.' : 'Gambar diproses di server dan tidak disimpan.' }}</p>
+        <div class="block fields"><p>YOLO11s memeriksa gambar kamera satu per satu. {{ engine.kind === 'browser' ? 'Gambar diproses di perangkat ini dan tidak dikirim ke mana pun.' : 'Gambar diproses di server dan tidak disimpan.' }}</p>
           <conf-slider v-model="conf" :initial="0.4"/></div>
         <button v-if="state === 'mati'" type="button" class="btn btn--main btn--big" @click="start">Nyalakan kamera</button>
         <button v-else type="button" class="btn btn--big" @click="stop">Matikan kamera</button>
@@ -339,38 +237,31 @@ const CameraView = {
 }
 
 const ResultsView = {
-  components: { Block, DataTable, GroupedBars },
+  components: { ApBars, Block, DataTable },
   setup() {
     const metrics = {
-      columns: [{ key: 'metrik', label: 'Metrik' }, ...MODELS.map((m) => ({ key: m.name, label: m.name }))],
-      rows: METRICS.map((k) => {
-        const top = Math[k.best](...MODELS.map((m) => m[k.key]))
-        return { metrik: k.label, ...Object.fromEntries(MODELS.map((m) => [m.name, m[k.key].toFixed(k.digits) + (m[k.key] === top ? ' ★' : '')])) }
-      }),
+      columns: [{ key: 'metrik', label: 'Metrik' }, { key: 'nilai', label: 'Nilai' }, { key: 'arti', label: 'Artinya' }],
+      rows: METRICS.map(([metrik, nilai, arti]) => ({ metrik, nilai, arti })),
     }
-    const ap = { groups: AP.map(([kelas]) => kelas), series: MODELS.map((m, i) => ({ name: m.name, values: AP.map((row) => row[i + 1]) })) }
-    return { COMPLIANT, MODELS, VIOLATING, metrics, ap, engine }
+    return { AP, COMPLIANT, VIOLATING, YOLO, metrics }
   },
   template: `
-    <p class="intro">Hasil resmi dari notebook utama pada 200 foto test: {{ VIOLATING }} berisi pelanggaran dan {{ COMPLIANT }} patuh.</p>
+    <p class="intro">Hasil YOLO11s dari notebook pada 200 foto test: {{ VIOLATING }} berisi pelanggaran dan {{ COMPLIANT }} patuh.</p>
     <div class="stack">
       <block label="Foto pelanggaran: tertangkap dan lolos" :full="false" icon="chart">
-        <div class="caught"><article v-for="m in MODELS" :key="m.name">
-          <h3>{{ m.name }}</h3>
-          <p>{{ m.caught }} tertangkap, <strong>{{ VIOLATING - m.caught }} lolos</strong>, {{ m.falseAlarm }} alarm palsu</p>
-          <div class="dots" role="img" :aria-label="m.caught + ' dari ' + VIOLATING + ' tertangkap'"><i v-for="n in VIOLATING" :key="n" :class="{ miss: n > m.caught }"></i></div>
+        <div class="caught"><article>
+          <p>{{ YOLO.caught }} tertangkap, <strong>{{ VIOLATING - YOLO.caught }} lolos</strong>, {{ YOLO.falseAlarm }} alarm palsu</p>
+          <div class="dots" role="img" :aria-label="YOLO.caught + ' dari ' + VIOLATING + ' tertangkap'"><i v-for="n in VIOLATING" :key="n" :class="{ miss: n > YOLO.caught }"></i></div>
         </article></div>
-        <p class="caught__note">RT-DETR-L paling aman untuk K3 karena paling sedikit meloloskan pelanggaran. YOLO11s paling ringan dan paling jarang salah alarm.</p>
+        <p class="caught__note">YOLO11s jarang salah alarm, tetapi {{ VIOLATING - YOLO.caught }} foto pelanggaran masih lolos. Karena itu hasilnya tetap perlu diperiksa petugas K3.</p>
       </block>
-      <data-table label="Akurasi dan efisiensi (★ = terbaik per baris)" v-bind="metrics"/>
-      <block label="AP@0.5:0.95 per kelas" icon="chart"><grouped-bars v-bind="ap" y-title="AP" :max="1" :digits="2"/></block>
-      <p v-if="engine.kind === 'browser'" class="intro">Versi ini hanya menjalankan YOLO11s. RT-DETR-L, Faster R-CNN, dan tab Bandingkan Model tersedia saat website dijalankan dengan FastAPI.</p>
+      <data-table label="Akurasi dan efisiensi" v-bind="metrics"/>
+      <block label="AP@0.5:0.95 per kelas" icon="chart"><ap-bars :rows="AP"/></block>
     </div>`,
 }
 
 const TABS = [
   { key: 'deteksi', label: 'Deteksi', view: DetectView },
-  { key: 'bandingkan', label: 'Bandingkan Model', view: CompareView, needsMany: true },
   { key: 'kamera', label: 'Kamera Langsung', view: CameraView },
   { key: 'hasil', label: 'Hasil Uji', view: ResultsView },
 ]
@@ -378,19 +269,18 @@ const TABS = [
 const App = {
   setup() {
     const hash = ref(location.hash.slice(1))
-    const tabs = computed(() => TABS.filter((t) => !t.needsMany || engine.value.models.length > 1))
-    const tab = computed(() => tabs.value.find((t) => t.key === hash.value) ?? tabs.value[0])
+    const tab = computed(() => TABS.find((t) => t.key === hash.value) ?? TABS[0])
     addEventListener('hashchange', () => { hash.value = location.hash.slice(1) })
     onMounted(async () => { engine.value = reactive(await pickEngine()) })
-    return { engine, tab, tabs }
+    return { engine, tab, TABS }
   },
   template: `
     <header>
       <h1>Deteksi Alat Pelindung Diri (APD)</h1>
-      <p>{{ engine ? new Intl.ListFormat('id').format(engine.models) : 'YOLO11s' }}, dataset Construction-PPE. Hijau = APD dipakai, merah = pelanggaran, biru = pekerja.</p>
+      <p>YOLO11s, dataset Construction-PPE. Hijau = APD dipakai, merah = pelanggaran, biru = pekerja.</p>
     </header>
     <template v-if="engine">
-      <nav class="tabs" aria-label="Bagian"><a v-for="t in tabs" :key="t.key" :href="'#' + t.key" :aria-current="tab.key === t.key ? 'page' : null">{{ t.label }}</a></nav>
+      <nav class="tabs" aria-label="Bagian"><a v-for="t in TABS" :key="t.key" :href="'#' + t.key" :aria-current="tab.key === t.key ? 'page' : null">{{ t.label }}</a></nav>
       <main><keep-alive exclude="CameraView"><component :is="tab.view"/></keep-alive></main>
     </template>
     <footer>

@@ -3,8 +3,4 @@ __pycache__/
 .ipynb_checkpoints/
 # Diunduh otomatis oleh notebook dari Ultralytics (648 MB)
 datasets/construction-ppe.zip
-# Bobot awal COCO, diunduh otomatis oleh torchvision
-weights/torch/
 website/server.log
-# Tugas lain (NLP), tidak termasuk proyek ini
-arsip_notebook/MineBrief_ID_Colab.ipynb

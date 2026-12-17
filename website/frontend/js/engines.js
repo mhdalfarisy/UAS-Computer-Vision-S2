@@ -1,5 +1,5 @@
-// Dua mesin deteksi dengan antarmuka yang sama: detect(gambar, model) -> { ms, detections }.
-//   Server  : FastAPI menjalankan ketiga model PyTorch.
+// YOLO11s berjalan di salah satu dari dua tempat dengan antarmuka yang sama: detect(gambar) -> { ms, detections }.
+//   Server  : FastAPI menjalankan YOLO11s (PyTorch).
 //   Browser : YOLO11s (ONNX) berjalan di perangkat pengguna. Dipakai di GitHub Pages.
 
 export async function pickEngine() {
@@ -8,7 +8,7 @@ export async function pickEngine() {
     try {
       const res = await fetch('api/health', { signal: AbortSignal.timeout(4000) })
       const info = res.ok ? await res.json() : null
-      if (info?.models?.length) return serverEngine(info)
+      if (info?.model) return serverEngine(info)
     } catch { /* tidak ada server, lanjut ke mesin browser */ }
   }
   return browserEngine()
@@ -17,14 +17,12 @@ export async function pickEngine() {
 function serverEngine(info) {
   return {
     kind: 'server',
-    models: info.models,
     where: `server FastAPI (${info.device})`,
     async prepare() {},
-    async detect(canvas, model) {
+    async detect(canvas) {
       const blob = await new Promise((done) => canvas.toBlob(done, 'image/jpeg', 0.95))
       const form = new FormData()
       form.append('file', blob, 'gambar.jpg')
-      form.append('model', model)
       let res
       try {
         res = await fetch('api/detect', { method: 'POST', body: form })
@@ -68,7 +66,6 @@ function browserEngine() {
 
   return {
     kind: 'browser',
-    models: ['YOLO11s'],
     where: 'browser Anda',
     prepare(progress) {
       onProgress = progress

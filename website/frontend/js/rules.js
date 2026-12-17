@@ -1,4 +1,4 @@
-// Aturan kepatuhan APD. Sama dengan bagian 15 di notebook: satu saja kelas pelanggaran
+// Aturan kepatuhan APD. Sama dengan bagian 13 di notebook: satu saja kelas pelanggaran
 // di atas ambang confidence membuat gambar berstatus TIDAK PATUH.
 
 export const LOW_CONF = 0.5                 // di bawah ini ditandai perlu dicek manual

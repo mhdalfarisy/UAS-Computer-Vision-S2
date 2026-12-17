@@ -324,9 +324,9 @@ const OBJECT_COLUMNS = [['id', '#'], ['kelas', 'kelas'], ['kind', 'kategori'], [
   .map(([key, label]) => ({ key, label }))
 export const ObjectTable = {
   components: { DataTable },
-  props: { analysis: Object, label: String, short: Boolean },
+  props: { analysis: Object, label: String },
   setup: (props) => ({
-    columns: props.short ? OBJECT_COLUMNS.slice(0, -1) : OBJECT_COLUMNS,
+    columns: OBJECT_COLUMNS,
     rows: computed(() => (props.analysis?.dets ?? []).map((d) => ({
       id: d.id, kelas: d.kelas, kind: d.kind, conf: d.conf.toFixed(3), worker: d.worker ?? '-', box: `[${d.box.map(Math.round).join(', ')}]` }))),
     rowClass: (r) => (r.kind === 'pelanggaran' ? 'is-bad' : ''),

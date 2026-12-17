@@ -2,9 +2,7 @@
   "SEED": 42,
   "IMGSZ": 640,
   "EPOCHS": 50,
-  "FRCNN_EPOCHS": 24,
   "YOLO": "yolo11s.pt",
-  "RTDETR": "rtdetr-l.pt",
   "GPU": "cpu",
   "ultralytics": "8.4.240",
   "torch": "2.14.1+cpu"
