@@ -260,11 +260,14 @@ const ResultsView = {
     </div>`,
 }
 
+// Urutan mengikuti bab laporan: hasil uji dulu, lalu implementasi website.
 const TABS = [
+  { key: 'hasil', label: 'Hasil Uji', view: ResultsView },
   { key: 'deteksi', label: 'Deteksi', view: DetectView },
   { key: 'kamera', label: 'Kamera Langsung', view: CameraView },
-  { key: 'hasil', label: 'Hasil Uji', view: ResultsView },
 ]
+// Slide presentasi ada di situs alfarisy_hse, supaya hanya ada satu sumber slide.
+const DECK = 'https://mhdalfarisy.github.io/alfarisy_hse/#presentasi'
 
 const App = {
   setup() {
@@ -272,11 +275,12 @@ const App = {
     const tab = computed(() => TABS.find((t) => t.key === hash.value) ?? TABS[0])
     addEventListener('hashchange', () => { hash.value = location.hash.slice(1) })
     onMounted(async () => { engine.value = reactive(await pickEngine()) })
-    return { engine, tab, TABS }
+    return { engine, tab, TABS, DECK }
   },
   template: `
     <header>
-      <h1>Deteksi Alat Pelindung Diri (APD)</h1>
+      <div class="header__top"><h1>Deteksi Alat Pelindung Diri (APD)</h1>
+        <a class="btn btn--main" :href="DECK" target="_blank" rel="noopener" title="Buka 16 slide presentasi di tab baru">Presentasi</a></div>
       <p>YOLO11s, dataset Construction-PPE. Hijau = APD dipakai, merah = pelanggaran, biru = pekerja.</p>
     </header>
     <template v-if="engine">
